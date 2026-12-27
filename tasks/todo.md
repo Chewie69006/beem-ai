@@ -248,3 +248,10 @@ later…  At 10:44 the car drew those 32 A (7995 W, import 4928 W).
 - [x] Fix: off-peak, while `awaits_schedule()`, heater grace 120 s (was 15 s)
 - [x] Replay of 2/11 (+ 31/10 shape) red with 15 s, full suite 526 passed
 - [ ] Not committed, not deployed to HA — up to the user
+
+## Car plugged in inside the off-peak window, cut (27/12)
+- [x] Logs: plugged in 00:38 at 32 A, never `Scheduled` (Ready → Charging) →
+      adopted as Manual, trimmed 32 → 6 A, stopped 00:40:39, restarted by the
+      hand-back 00:41:04; charger error 108 (overcurrent) at ~00:57, not ours
+- [x] Fix: in the cheapest period, a start after a no-car tick is the schedule's
+- [x] Replay of 27/12 red without the fix, full suite 534 passed

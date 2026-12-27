@@ -125,7 +125,12 @@
   the last idle tick saw status `Scheduled` or we pressed "Resume schedule"
   since (`_idle_scheduled`, refreshed on idle ticks only — a switch still
   reading on right after our own pause must never become a 32 A session).
-  It gets 32 A once, then the Force contract: no regulation, no SoC /
+  Also when that tick saw no car (`NO_CAR_STATUSES`) in the cheapest
+  period (`evaluate(offpeak=...)`): plugged in with the window open, the
+  Wallbox goes Ready → Charging, never `Scheduled` (27/12 00:38: adopted
+  as Manual, trimmed 32 → 6 A, stopped, then restarted by the hand-back).
+  In the daytime a start from `Ready` is still piloted.
+  A `SCHEDULE` session gets 32 A once, then the Force contract: no regulation, no SoC /
   no-demand stop, no 7 kW trim, and `is_hands_off()` suspends the
   coordinator's `_handle_overload()`.  Under Manual it is piloted again
 - Until it is adopted, `awaits_schedule()` stretches the heater's overload
