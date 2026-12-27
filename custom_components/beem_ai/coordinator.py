@@ -826,6 +826,8 @@ class BeemAICoordinator(DataUpdateCoordinator):
                 target_soc=target_soc,
                 soc_hysteresis=self.ev_soc_hysteresis,
                 mode=self.ev_charger_mode,
+                offpeak=self._tariff is not None
+                and self._tariff.is_in_cheapest_period(datetime.now()),
             )
 
     def _wh_offpeak(self) -> bool:

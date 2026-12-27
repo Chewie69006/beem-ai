@@ -34,8 +34,9 @@ switch); off, Auto pilots every session it finds running, schedule or
 not, and never presses "Resume schedule".
 
 In Auto, a charge the Wallbox starts by itself while it was waiting on
-its own schedule (status ``Scheduled``, or right after we handed it back
-to its schedule) is the schedule's, not ours: it is raised to
+its own schedule (status ``Scheduled``, right after we handed it back to
+its schedule, or a car plugged in during the off-peak period, which skips
+``Scheduled``) is the schedule's, not ours: it is raised to
 ``FULL_POWER_AMPS`` once and then left alone — no amperage regulation,
 no SoC / no-demand stop, no 7 kW trim — exactly like Force Charge.
 
@@ -136,7 +137,9 @@ SCHEDULED_STATUS = "scheduled"
 QUEUED_STATUS_PREFIX = "waiting in queue"
 
 # Wallbox status with no car plugged in (HA Wallbox ``ChargerStatus``
-# READY / DISCONNECTED, lowercased): no Auto solar start.
+# READY / DISCONNECTED, lowercased): no Auto solar start.  Off-peak, a
+# charge that starts from there is the schedule's: the car was plugged in
+# with the window already open.
 NO_CAR_STATUSES = frozenset({"ready", "disconnected"})
 
 
@@ -214,9 +217,10 @@ class EvChargerController:
         self._no_demand_since: float | None = None
         # Whether the next charge the Wallbox starts on its own is its
         # schedule's (see _adopt_session).  _idle_scheduled is refreshed
-        # on every idle tick: the status reads "Scheduled", or we pressed
-        # "Resume schedule" (_handed_back, kept until a session consumes
-        # it or we start one ourselves).  Requiring an idle tick means a
+        # on every idle tick: the status reads "Scheduled", no car is
+        # plugged in off-peak, or we pressed "Resume schedule"
+        # (_handed_back, kept until a session consumes it or we start
+        # one ourselves).  Requiring an idle tick means a
         # switch still reading on right after our own pause is never
         # mistaken for the schedule starting.
         self._idle_scheduled: bool = False
@@ -441,11 +445,14 @@ class EvChargerController:
         target_soc: float,
         soc_hysteresis: float,
         mode: str = EvMode.AUTO.value,
+        offpeak: bool = False,
     ) -> None:
         """Evaluate state machine and act.
 
         Branches are driven by the live toggle-entity state read at the
         top of the tick.  See module docstring for the headroom model.
+        ``offpeak``: inside the cheapest tariff period, where the Wallbox
+        schedule runs.
         """
         now = time.monotonic()
         headroom_w = -meter_power_w + battery_power_w
@@ -466,9 +473,13 @@ class EvChargerController:
         # if it then turns on by itself, that's the schedule starting.
         # Not refreshed while one of our own starts is pending, nor
         # while the charger is only off for now.
+        # 27/12 00:38: plugged in inside the window, Ready → Charging with
+        # no "Scheduled" between — piloted, trimmed to 6A and stopped.
         if not is_on and not off_for_now and self._pending_start_since is None:
             self._idle_scheduled = (
-                self._handed_back or status == SCHEDULED_STATUS
+                self._handed_back
+                or status == SCHEDULED_STATUS
+                or (offpeak and status in NO_CAR_STATUSES)
             )
 
         if ev_mode == EvMode.DISABLED:
@@ -588,8 +599,9 @@ class EvChargerController:
 
         - Force Charge: the user's session — amperage left as it is.
         - Auto, with the Wallbox waiting on its schedule (idle in
-          ``Scheduled``, or just handed back to it): the schedule started
-          this charge.  Raise it to full power and stay out of its way.
+          ``Scheduled``, just handed back to it, or no car plugged in
+          off-peak): the schedule started this charge.  Raise it to full
+          power and stay out of its way.
         - Anything else (HA restart, a resume from the Wallbox app):
           conservatively MANUAL — overload trims to the floor rather
           than stopping outright — and the mode's own rules apply.

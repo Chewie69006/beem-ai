@@ -416,6 +416,61 @@ async def test_schedule_start_keeps_offpeak_heater(coordinator, switch_on_at):
     assert coordinator._overload_started_at is None  # hands-off
 
 
+# 27/12 from beem_ai.log: consumption every 5 s from 00:38:24, all from the
+# grid.  Plugged in at ~00:38:30; the switch reads on at 00:39:31.
+NIGHT_27_12 = [
+    1523, 1528, 3303, 5081, 5276, 8532, 8496, 8510, 8528, 8484, 8443,
+    8422, 8445, 8444, 8514, 8475, 8475, 8475, 8475, 8475,
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hour, left_alone", [(0, True), (15, False)])
+async def test_car_plugged_in_inside_the_window(coordinator, hour, left_alone):
+    """27/12, 00:38–00:40 through the real tick: piloted as a manual
+    session, the charge was trimmed 32 → 6 A and stopped.  Off-peak it
+    keeps its 32 A and the heater; in the daytime both are still cut."""
+    states = {
+        "switch.wallbox": "unavailable",
+        "number.wallbox_amps": "32",
+        "sensor.wallbox_status": "Ready",
+    }
+    coordinator.hass.states.get.side_effect = (
+        lambda e: MagicMock(state=states[e]) if e in states else None
+    )
+    coordinator.hass.services.async_call = AsyncMock()
+    coordinator._ev_charger = EvChargerController(
+        coordinator.hass, "switch.wallbox", "number.wallbox_amps",
+        status_entity_id="sensor.wallbox_status",
+    )
+    coordinator.ev_charger_mode = EV_MODE_AUTO
+    coordinator._water_heater = MagicMock(
+        is_heating=True, evaluate=AsyncMock(),
+        force_stop_overload=AsyncMock(),
+    )
+    coordinator._tariff = TariffManager(0.25, HC)
+    battery = coordinator.state_store.battery
+    battery.battery_power_w = 0.0
+
+    for i, cons_w in enumerate(NIGHT_27_12):
+        s = 24 + 5 * i
+        if s >= 60 + 31:
+            states["switch.wallbox"] = "on"
+            states["sensor.wallbox_status"] = "Charging"
+        battery.meter_power_w = cons_w
+        with patch("time.monotonic", return_value=1000.0 + s), _at(
+            datetime(2026, 12, 27, hour, 38 + s // 60, s % 60)
+        ):
+            await coordinator._evaluate_surplus_diverters(
+                soc=7.0, export_w=0.0,
+            )
+
+    calls = coordinator.hass.services.async_call.call_args_list
+    assert (calls == []) is left_alone
+    cut = coordinator._water_heater.force_stop_overload
+    assert (cut.call_count == 0) is left_alone
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode, start_mode, follow, hour", [
     (EV_MODE_AUTO, StartMode.AUTO, True, 21),  # Auto session we pilot

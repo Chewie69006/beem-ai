@@ -125,6 +125,7 @@ async def _eval(
     target_soc=TARGET_SOC,
     soc_hysteresis=SOC_HYSTERESIS,
     mode="Auto",
+    offpeak=False,
 ):
     await ctrl.evaluate(
         soc,
@@ -136,6 +137,7 @@ async def _eval(
         target_soc=target_soc,
         soc_hysteresis=soc_hysteresis,
         mode=mode,
+        offpeak=offpeak,
     )
 
 
@@ -1891,6 +1893,31 @@ async def test_unplugged_car_ends_the_session():
         await _eval(ctrl, **NIGHT)
 
     assert ctrl._start_mode is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unplugged", ["Ready", "Disconnected"])
+@pytest.mark.parametrize("offpeak, expected", [
+    (True, StartMode.SCHEDULE),
+    (False, StartMode.MANUAL),  # daytime: piloted, 7 kW trim kept
+])
+async def test_plugged_in_inside_the_window_is_the_schedule(
+    unplugged, offpeak, expected,
+):
+    """27/12 00:38: Ready → Charging, no "Scheduled" between."""
+    ctrl, hass = _schedule_controller(user_amps=32)
+    hass.set_switch("unavailable")
+    hass.set_status(unplugged)
+    with patch("time.monotonic", return_value=1000.0):
+        await _eval(ctrl, offpeak=offpeak, **NIGHT)
+    hass.set_switch("on")
+    hass.set_status("Charging")
+    with patch("time.monotonic", return_value=1005.0):
+        await _eval(ctrl, offpeak=offpeak, **NIGHT)
+
+    assert ctrl._start_mode == expected
+    assert (ctrl.current_amps == 32) is offpeak
+    assert ctrl.is_hands_off("Auto") is offpeak
 
 
 @pytest.mark.asyncio
